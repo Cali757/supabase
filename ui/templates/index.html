@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ app_name }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top-bar">
+        <div class="brand">
+          <div class="logo">Vy</div>
+          <div>
+            <h1>{{ app_name }}</h1>
+            <p class="subtitle">macOS Desktop Agent Dashboard</p>
+          </div>
+        </div>
+        <div class="status-pill" id="status-pill">
+          <span class="dot" id="status-dot"></span>
+          <span id="status-text">Idle</span>
+        </div>
+      </header>
+
+      <section class="grid">
+        <div class="card wide">
+          <h2>Instruction</h2>
+          <p class="muted">
+            Describe what you want the agent to do. Toggle execution to allow mouse/keyboard control.
+          </p>
+          <form id="instruction-form">
+            <textarea id="instruction-input" placeholder="Example: Open Safari and search for weather in San Francisco."></textarea>
+            <div class="form-row">
+              <label class="checkbox">
+                <input type="checkbox" id="auto-execute" />
+                <span>Execute actions automatically</span>
+              </label>
+              <button type="submit" class="primary">Run Task</button>
+            </div>
+            <div id="form-message" class="form-message"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Latest Summary</h2>
+          <p id="summary-text" class="muted">No summary yet.</p>
+          <h3>Plan</h3>
+          <ul id="plan-list" class="list"></ul>
+        </div>
+
+        <div class="card">
+          <h2>Live Screenshot</h2>
+          <div class="screenshot">
+            <img id="screenshot-img" alt="Latest screenshot" />
+          </div>
+          <p class="muted">Updates after each task run.</p>
+        </div>
+
+        <div class="card wide">
+          <h2>Recent Actions</h2>
+          <div class="table" id="actions-table"></div>
+        </div>
+
+        <div class="card">
+          <h2>Tasks</h2>
+          <div class="table" id="tasks-table"></div>
+        </div>
+
+        <div class="card">
+          <h2>Events</h2>
+          <div class="table" id="events-table"></div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const REFRESH_MS = {{ refresh_ms }};
+    </script>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>
