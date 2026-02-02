@@ -1,0 +1,24 @@
+app:
+  name: "Vy-Like AI Desktop Agent"
+  host: "127.0.0.1"
+  port: 5000
+  debug: false
+
+anthropic:
+  # Prefer setting ANTHROPIC_API_KEY in your environment.
+  api_key: ""
+  model: "claude-3-5-sonnet-latest"
+  max_tokens: 1200
+  temperature: 0.2
+
+agent:
+  auto_execute: false
+  capture_interval_sec: 2
+  action_delay_sec: 0.4
+  max_actions_per_run: 12
+  data_dir: "data"
+  screenshot_dir: "data/screenshots"
+  db_path: "data/agent.db"
+
+ui:
+  refresh_interval_ms: 2000
