@@ -1,0 +1,6 @@
+flask
+anthropic
+pyyaml
+pyautogui
+mss
+pillow
