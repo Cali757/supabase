@@ -14,6 +14,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from src.agent.vy_agent import VyAgent
 
@@ -35,6 +36,29 @@ class S3Planner:
         planner_cfg = self.vy_agent.config.get("agent", {}).get("s3_planner", {})
         self.default_num_candidates = int(planner_cfg.get("num_candidates", 3))
         self.memory_similarity_threshold = float(planner_cfg.get("memory_similarity_threshold", 0.6))
+        guardrail_cfg = planner_cfg.get("guardrails", {})
+        allowed_domains = guardrail_cfg.get("allowed_domains") or planner_cfg.get("url_allowlist", [])
+        self.allowed_domains = {
+            str(domain).strip().lower() for domain in allowed_domains if str(domain).strip()
+        }
+        self.block_http_external = bool(guardrail_cfg.get("block_http_external", True))
+        self.block_unknown_domains = bool(guardrail_cfg.get("block_unknown_domains", True))
+        self.high_risk_actions = {
+            str(action).strip().lower()
+            for action in guardrail_cfg.get(
+                "high_risk_actions",
+                ["run_code_snippet", "run_code_safely", "safe_write_text_file"],
+            )
+            if str(action).strip()
+        }
+        self.high_risk_keywords = tuple(
+            str(keyword).strip().lower()
+            for keyword in guardrail_cfg.get(
+                "high_risk_keywords",
+                ["delete", "drop", "remove", "shutdown", "format", "wipe"],
+            )
+            if str(keyword).strip()
+        )
 
     def plan(self, task: str) -> list[dict[str, Any]]:
         """Generate a single plan from natural language, preferring memory reuse."""
@@ -98,6 +122,76 @@ class S3Planner:
                 best_score = score
         self.logger.info("Selected best plan with score %.2f and %s step(s).", best_score, len(best_plan))
         return best_plan
+
+    def preview_task_plan(
+        self,
+        task: str,
+        use_bbon: bool = False,
+        num_candidates: int | None = None,
+        use_bbon_mode: bool | None = None,
+    ) -> dict[str, Any]:
+        """Builds a preview payload for UI rendering."""
+        if use_bbon_mode is not None:
+            use_bbon = use_bbon_mode
+        if use_bbon:
+            candidate_count = num_candidates if num_candidates is not None else self.default_num_candidates
+            plans = self.plan_many(task, num_candidates=candidate_count)
+            scored = [
+                {
+                    "index": idx + 1,
+                    "score": self._score_plan(plan),
+                    "steps": len(plan),
+                    "plan": plan,
+                }
+                for idx, plan in enumerate(plans)
+            ]
+            selected = self.select_best_plan(plans, task)
+            selected_key = json.dumps(selected, sort_keys=True)
+            selected_index = 1
+            for item in scored:
+                if json.dumps(item["plan"], sort_keys=True) == selected_key:
+                    selected_index = int(item["index"])
+                    break
+
+            return {
+                "mode": "bbon",
+                "candidate_count": len(plans),
+                "selected_index": selected_index,
+                "selected_plan": selected,
+                "selected_plan_text": self.format_plan(selected),
+                "candidate_summaries": [
+                    {
+                        "index": item["index"],
+                        "score": item["score"],
+                        "steps": item["steps"],
+                    }
+                    for item in scored
+                ],
+            }
+
+        plan = self.plan(task)
+        return {
+            "mode": "single",
+            "candidate_count": 1,
+            "selected_index": 1,
+            "selected_plan": plan,
+            "selected_plan_text": self.format_plan(plan),
+            "candidate_summaries": [{"index": 1, "score": self._score_plan(plan), "steps": len(plan)}],
+        }
+
+    def format_plan(self, plan: list[dict[str, Any]]) -> str:
+        """Formats a plan into readable multi-line text."""
+        lines: list[str] = []
+        for idx, step in enumerate(plan, start=1):
+            tool = str(step.get("tool", "unknown"))
+            action = str(step.get("action", "unknown"))
+            args = self._extract_step_args(step)
+            risk, reason = self.assess_step_risk(step)
+            args_text = json.dumps(args, ensure_ascii=True, sort_keys=True)
+            lines.append(
+                f"{idx}. [{tool}] {action} risk={risk} reason={reason} args={args_text}"
+            )
+        return "\n".join(lines) if lines else "(empty plan)"
 
     def execute_plan(
         self,
@@ -236,30 +330,41 @@ class S3Planner:
         return None
 
     def is_safe_action(self, step: dict[str, Any]) -> bool:
+        risk, _ = self.assess_step_risk(step)
+        return risk == "low"
+
+    def assess_step_risk(self, step: dict[str, Any]) -> tuple[str, str]:
+        """Returns risk level and reason for a step."""
         action = str(step.get("action", "")).lower()
         args = self._extract_step_args(step)
 
-        dangerous_keywords = ("delete", "drop", "remove", "shutdown", "format", "wipe")
-        if any(keyword in action for keyword in dangerous_keywords):
-            return False
+        if any(keyword in action for keyword in self.high_risk_keywords):
+            return ("high", "destructive keyword in action")
 
-        if action in {"safe_write_text_file", "run_code_snippet", "run_code_safely"}:
-            return False
+        if action in self.high_risk_actions:
+            return ("high", "action marked high-risk")
 
         if action == "open_chrome_and_navigate":
-            url = str(args.get("url", ""))
-            if not (url.startswith("https://") or url.startswith("http://")):
-                return False
-            if url.startswith(("javascript:", "file:", "data:")):
-                return False
-            # Treat plain HTTP as unsafe except local development addresses.
-            if url.startswith("http://") and not (
-                url.startswith("http://localhost")
-                or url.startswith("http://127.0.0.1")
-            ):
-                return False
+            url = str(args.get("url", "")).strip()
+            if not url:
+                return ("high", "missing URL")
 
-        return True
+            parsed = urlparse(url)
+            scheme = parsed.scheme.lower()
+            host = (parsed.hostname or "").lower()
+            if scheme not in {"http", "https"}:
+                return ("high", f"unsupported URL scheme '{scheme or 'none'}'")
+
+            if scheme == "http" and self.block_http_external and host not in {"localhost", "127.0.0.1"}:
+                return ("high", "external plain HTTP blocked")
+
+            if self.block_unknown_domains and self.allowed_domains and host:
+                if not self._host_is_allowed(host):
+                    return ("medium", f"host '{host}' not in allowlist")
+
+            return ("low", "URL allowed by guardrails")
+
+        return ("low", "action allowed")
 
     def _execute_plan_internal(
         self,
@@ -277,17 +382,26 @@ class S3Planner:
             action = step.get("action", "unknown")
             self.logger.info("Executing step %s/%s: %s / %s", idx, total, tool, action)
 
-            if not self.is_safe_action(step):
+            risk, reason = self.assess_step_risk(step)
+            if risk != "low":
                 if not require_dangerous_confirmation:
                     blocked_count += 1
                     self.logger.warning(
-                        "Blocked unsafe step %s (%s/%s). Set require_dangerous_confirmation=True to allow.",
+                        "Blocked unsafe step %s (%s/%s) risk=%s reason=%s. "
+                        "Set require_dangerous_confirmation=True to allow.",
                         idx,
                         tool,
                         action,
+                        risk,
+                        reason,
                     )
                     continue
-                self.logger.warning("Dangerous step %s explicitly confirmed by user flag.", idx)
+                self.logger.warning(
+                    "Dangerous step %s explicitly confirmed by user flag (risk=%s reason=%s).",
+                    idx,
+                    risk,
+                    reason,
+                )
 
             try:
                 result = self._dispatch_step(step=step, dry_run=dry_run)
@@ -475,10 +589,11 @@ class S3Planner:
     def _score_plan(self, plan: list[dict[str, Any]]) -> float:
         score = float(len(plan))
         for step in plan:
-            if not self.is_safe_action(step):
+            risk, _ = self.assess_step_risk(step)
+            if risk == "high":
                 score += 10.0
-            if str(step.get("action", "")).lower() in {"run_code_snippet", "safe_write_text_file"}:
-                score += 2.0
+            elif risk == "medium":
+                score += 4.0
         return score
 
     def _add_unique_plan(
@@ -530,6 +645,28 @@ class S3Planner:
     def _extract_url(text: str) -> str | None:
         match = re.search(r"https?://\S+", text)
         return match.group(0).rstrip(".,)") if match else None
+
+    def _host_is_allowed(self, host: str) -> bool:
+        host = host.lower().strip()
+        if not host:
+            return False
+
+        for allowed in self.allowed_domains:
+            normalized = allowed.lower().strip()
+            if not normalized:
+                continue
+            if normalized.startswith("*."):
+                suffix = normalized[1:]  # keep leading dot for exact suffix match
+                if host.endswith(suffix):
+                    return True
+                continue
+            if normalized.startswith("."):
+                if host.endswith(normalized):
+                    return True
+                continue
+            if host == normalized:
+                return True
+        return False
 
 
 # TODO(FUTURE): replace rule-based planner with LangChain/CrewAI/LlamaIndex planner.
