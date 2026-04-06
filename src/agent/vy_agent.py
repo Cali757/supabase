@@ -9,6 +9,8 @@ import json
 import logging
 import re
 import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -132,48 +134,99 @@ class VyAgent:
         if not task:
             return "Task is empty. Please enter a task description."
 
-        if task.lower().startswith("run this task:"):
-            task = task.split(":", 1)[1].strip()
+        # Accept chat-style wrapper with flexible whitespace/casing.
+        task = re.sub(r"^\s*run\s+this\s+task\s*:\s*", "", task, flags=re.IGNORECASE).strip()
+        normalized = re.sub(r"\s+", " ", task).strip()
+        lowered = normalized.lower()
 
         effective_dry_run = dry_run if dry_run else self.default_dry_run
         self.logger.info("Task started: %s | dry_run=%s", task, effective_dry_run)
         try:
-            lowered = task.lower()
-            if lowered.startswith("open url:"):
-                url = task.split(":", 1)[1].strip()
+            open_url_match = re.match(r"^open\s*url\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            open_app_match = re.match(r"^open\s*app\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            type_and_click_match = re.match(r"^type-and-click\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            mouse_move_match = re.match(r"^mouse\s+move\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            type_match = re.match(r"^type\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            run_code_match = re.match(
+                r"^(?:run\s+code|run\s+snippet)\s*:\s*(.+)$", task, flags=re.IGNORECASE
+            )
+            write_file_match = re.match(r"^write\s+file\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            press_key_match = re.match(r"^press\s+key\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            hotkey_match = re.match(r"^hotkey\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            click_match = re.match(r"^click\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            scroll_match = re.match(r"^scroll\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            run_shell_match = re.match(r"^run\s+shell\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+
+            if (
+                lowered == "open notepad"
+                or "open new notepad" in lowered
+                or "open notepad on computer" in lowered
+            ):
+                result = self.open_notepad(dry_run=effective_dry_run)
+            elif open_url_match:
+                url = open_url_match.group(1).strip()
                 result = self.open_chrome_and_navigate(url, dry_run=effective_dry_run)
+            elif open_app_match:
+                app_name = open_app_match.group(1).strip()
+                result = self.open_app(app_name, dry_run=effective_dry_run)
+            elif lowered == "screenshot":
+                result = self.take_screenshot(dry_run=effective_dry_run)
             elif "open chrome" in lowered and "navigate" in lowered:
                 url = self._extract_url(task)
                 if not url:
                     raise ValueError("Could not find URL in task. Use 'open url: https://...'.")
                 result = self.open_chrome_and_navigate(url, dry_run=effective_dry_run)
-            elif lowered.startswith("type-and-click:"):
+            elif type_and_click_match:
                 result = self._run_type_and_click_from_json(
-                    task.split(":", 1)[1].strip(), dry_run=effective_dry_run
+                    type_and_click_match.group(1).strip(), dry_run=effective_dry_run
                 )
-            elif lowered.startswith("mouse move:"):
+            elif mouse_move_match:
                 result = self._run_mouse_move_from_csv(
-                    task.split(":", 1)[1].strip(), dry_run=effective_dry_run
+                    mouse_move_match.group(1).strip(), dry_run=effective_dry_run
                 )
-            elif lowered.startswith("click"):
+            elif press_key_match:
+                result = self.press_key(press_key_match.group(1).strip(), dry_run=effective_dry_run)
+            elif hotkey_match:
+                result = self.press_hotkey(
+                    hotkey_match.group(1).strip(), dry_run=effective_dry_run
+                )
+            elif click_match:
+                result = self._run_click_from_csv(click_match.group(1).strip(), dry_run=effective_dry_run)
+            elif lowered == "click":
                 result = self.click(dry_run=effective_dry_run)
-            elif lowered.startswith("type:"):
-                result = self.type_text(task.split(":", 1)[1].strip(), dry_run=effective_dry_run)
-            elif lowered.startswith("run code:"):
-                result = self.run_code_safely(
-                    task.split(":", 1)[1].strip(), dry_run=effective_dry_run
+            elif scroll_match:
+                result = self._run_scroll_from_csv(
+                    scroll_match.group(1).strip(), dry_run=effective_dry_run
                 )
-            elif lowered.startswith("write file:"):
+            elif type_match:
+                result = self.type_text(type_match.group(1).strip(), dry_run=effective_dry_run)
+            elif run_shell_match:
+                result = self.run_shell_command(
+                    run_shell_match.group(1).strip(), dry_run=effective_dry_run
+                )
+            elif run_code_match:
+                result = self.run_code_safely(run_code_match.group(1).strip(), dry_run=effective_dry_run)
+            elif write_file_match:
                 result = self._run_safe_file_write_from_json(
-                    task.split(":", 1)[1].strip(), dry_run=effective_dry_run
+                    write_file_match.group(1).strip(), dry_run=effective_dry_run
                 )
             else:
                 result = (
-                    "Task parser could not map this instruction yet. Try one of: "
+                    "Task parser could not map this instruction yet. Supported commands: "
+                    "'open notepad', "
                     "'open url: https://example.com', "
+                    "'open app: calc.exe', "
+                    "'screenshot', "
                     "'type: hello', "
                     "'mouse move: 300,500', "
-                    "'type-and-click: {\"url\":\"...\",\"selector\":\"...\",\"text\":\"...\",\"button_selector\":\"...\"}', "
+                    "'press key: enter', "
+                    "'hotkey: ctrl+s', "
+                    "'click: 300,500' (or plain 'click'), "
+                    "'scroll: 400,500,120', "
+                    "'run shell: dir', "
+                    "'run code: print(1)', "
+                    "'type-and-click: {\"url\":\"...\",\"selector\":\"...\",\"text\":\"...\","
+                    "\"button_selector\":\"...\"}', "
                     "'write file: {\"path\":\"config/example.txt\",\"content\":\"value\"}'."
                 )
                 self.logger.info("Task not recognized by parser.")
@@ -209,6 +262,52 @@ class VyAgent:
                 return f"Opened Chrome and navigated to {page.url} (title: {title})"
             finally:
                 browser.close()
+
+    def open_notepad(self, dry_run: bool = False) -> str:
+        """Opens a new Notepad window on Windows."""
+        cmd = ["notepad.exe"] if sys.platform.startswith("win") else ["notepad"]
+        self.logger.info("Opening notepad with command=%s dry_run=%s", cmd, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="open_notepad", dry_run=True, touched_paths=[], notes=f"Would run: {cmd}"
+            )
+            return f"[dry-run] Would open notepad using: {cmd}"
+        subprocess.Popen(cmd)
+        return "Opened notepad."
+
+    def open_app(self, app_name: str, dry_run: bool = False) -> str:
+        """Opens a generic app by executable name."""
+        cmd = [app_name]
+        self.logger.info("Opening app command=%s dry_run=%s", cmd, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="open_app",
+                dry_run=True,
+                touched_paths=[],
+                notes=f"Would run: {cmd}",
+            )
+            return f"[dry-run] Would open app: {app_name}"
+        subprocess.Popen(cmd)
+        return f"Opened app: {app_name}"
+
+    def take_screenshot(self, dry_run: bool = False) -> str:
+        """Captures a screenshot into logs/."""
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        screenshot_path = self.base_dir / "logs" / f"screenshot_{ts}.png"
+        self.logger.info("Taking screenshot path=%s dry_run=%s", screenshot_path, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="screenshot",
+                dry_run=True,
+                touched_paths=[str(screenshot_path)],
+                notes="Screenshot skipped in dry-run mode.",
+            )
+            return f"[dry-run] Would save screenshot to: {screenshot_path}"
+
+        pyautogui = self._require_pyautogui()
+        screenshot = pyautogui.screenshot()
+        screenshot.save(str(screenshot_path))
+        return f"Saved screenshot: {screenshot_path}"
 
     def type_and_click(
         self,
@@ -311,6 +410,75 @@ class VyAgent:
         pyautogui.write(text, interval=interval)
         return f"Typed text: {text}"
 
+    def press_key(self, key: str, dry_run: bool = False) -> str:
+        self.logger.info("PyAutoGUI press key='%s' dry_run=%s", key, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="press_key", dry_run=True, touched_paths=[], notes=f"Would press key: {key}"
+            )
+            return f"[dry-run] Would press key: {key}"
+        pyautogui = self._require_pyautogui()
+        pyautogui.press(key)
+        return f"Pressed key: {key}"
+
+    def press_hotkey(self, hotkey_spec: str, dry_run: bool = False) -> str:
+        keys = [part.strip() for part in hotkey_spec.split("+") if part.strip()]
+        if len(keys) < 2:
+            raise ValueError("hotkey requires at least 2 keys, for example: ctrl+s")
+        self.logger.info("PyAutoGUI hotkey keys=%s dry_run=%s", keys, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="hotkey",
+                dry_run=True,
+                touched_paths=[],
+                notes=f"Would press hotkey: {keys}",
+            )
+            return f"[dry-run] Would press hotkey: {'+'.join(keys)}"
+        pyautogui = self._require_pyautogui()
+        pyautogui.hotkey(*keys)
+        return f"Pressed hotkey: {'+'.join(keys)}"
+
+    def scroll_at(self, x: int, y: int, amount: int, dry_run: bool = False) -> str:
+        self.logger.info("PyAutoGUI scroll amount=%s at x=%s y=%s dry_run=%s", amount, x, y, dry_run)
+        if dry_run:
+            self._record_undo_entry(
+                action="scroll",
+                dry_run=True,
+                touched_paths=[],
+                notes=f"Would scroll {amount} at ({x}, {y})",
+            )
+            return f"[dry-run] Would scroll {amount} at ({x}, {y})."
+        pyautogui = self._require_pyautogui()
+        pyautogui.scroll(amount, x=x, y=y)
+        return f"Scrolled {amount} at ({x}, {y})."
+
+    def run_shell_command(self, command: str, dry_run: bool = False) -> str:
+        self.logger.info("Running shell command dry_run=%s command=%s", dry_run, command)
+        if dry_run:
+            self._record_undo_entry(
+                action="run_shell",
+                dry_run=True,
+                touched_paths=[],
+                notes=f"Would run shell command: {command}",
+            )
+            return f"[dry-run] Would run shell: {command}"
+
+        completed = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        stdout = completed.stdout.strip()
+        stderr = completed.stderr.strip()
+        summary = f"Shell exit={completed.returncode}"
+        if stdout:
+            summary += f" | stdout: {stdout[:500]}"
+        if stderr:
+            summary += f" | stderr: {stderr[:500]}"
+        return summary
+
     def run_code_safely(self, code: str, dry_run: bool = False) -> str:
         """Optional Open Interpreter sandbox method."""
         self.logger.info("Requested optional run_code_safely | dry_run=%s", dry_run)
@@ -406,6 +574,22 @@ class VyAgent:
             raise ValueError("mouse move payload must look like: x,y")
         x, y = int(match.group(1)), int(match.group(2))
         return self.move_mouse(x=x, y=y, dry_run=dry_run)
+
+    def _run_click_from_csv(self, payload: str, dry_run: bool = False) -> str:
+        self.logger.info("Parsing click payload.")
+        match = re.match(r"^\s*(-?\d+)\s*,\s*(-?\d+)\s*$", payload)
+        if not match:
+            raise ValueError("click payload must look like: x,y")
+        x, y = int(match.group(1)), int(match.group(2))
+        return self.click(x=x, y=y, dry_run=dry_run)
+
+    def _run_scroll_from_csv(self, payload: str, dry_run: bool = False) -> str:
+        self.logger.info("Parsing scroll payload.")
+        match = re.match(r"^\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*$", payload)
+        if not match:
+            raise ValueError("scroll payload must look like: x,y,amount")
+        x, y, amount = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        return self.scroll_at(x=x, y=y, amount=amount, dry_run=dry_run)
 
     def _run_safe_file_write_from_json(self, payload: str, dry_run: bool = False) -> str:
         self.logger.info("Parsing safe write payload.")
