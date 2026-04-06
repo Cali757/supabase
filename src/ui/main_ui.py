@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import queue
 import threading
-import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
-from tkinter.scrolledtext import ScrolledText
+
+try:
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+    from tkinter.scrolledtext import ScrolledText
+except ModuleNotFoundError as tk_import_error:  # pragma: no cover
+    tk = None  # type: ignore[assignment]
+    messagebox = None  # type: ignore[assignment]
+    ttk = None  # type: ignore[assignment]
+    ScrolledText = None  # type: ignore[assignment]
+    _TK_IMPORT_ERROR = tk_import_error
+else:
+    _TK_IMPORT_ERROR = None
 
 from src.agent.s3_planner import S3Planner
 
@@ -138,6 +148,11 @@ class VyAgentApp:
 
 
 def start_app(planner: S3Planner) -> None:
+    if tk is None:
+        raise RuntimeError(
+            "Tkinter is not available in this environment. Install tkinter and run in a desktop "
+            f"session to launch the UI. Import error: {_TK_IMPORT_ERROR}"
+        )
     root = tk.Tk()
     VyAgentApp(root, planner=planner)
     root.mainloop()
