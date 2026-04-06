@@ -40,6 +40,11 @@ class VyAgentApp:
 
         self.status_var = tk.StringVar(value="Idle")
         self.dry_run_var = tk.BooleanVar(value=False)
+        ui_cfg = self.planner.vy_agent.config.get("ui", {})
+        self.bbon_mode_var = tk.BooleanVar(value=bool(ui_cfg.get("bbon_default", False)))
+        self.confirm_dangerous_var = tk.BooleanVar(
+            value=bool(ui_cfg.get("confirm_dangerous_default", True))
+        )
         self._build_ui()
         self._poll_result_queue()
 
@@ -71,6 +76,18 @@ class VyAgentApp:
 
         dry_run_checkbox = ttk.Checkbutton(controls, text="Dry Run", variable=self.dry_run_var)
         dry_run_checkbox.pack(side=tk.LEFT, padx=(12, 0))
+        bbon_checkbox = ttk.Checkbutton(
+            controls,
+            text="Use bBoN-mode (try multiple plans)",
+            variable=self.bbon_mode_var,
+        )
+        bbon_checkbox.pack(side=tk.LEFT, padx=(12, 0))
+        confirm_checkbox = ttk.Checkbutton(
+            controls,
+            text="Confirm dangerous actions",
+            variable=self.confirm_dangerous_var,
+        )
+        confirm_checkbox.pack(side=tk.LEFT, padx=(12, 0))
 
         status_label = ttk.Label(controls, textvariable=self.status_var)
         status_label.pack(side=tk.RIGHT)
@@ -94,19 +111,37 @@ class VyAgentApp:
         self.status_var.set("Running...")
         self.run_button.state(["disabled"])
         dry_run = self.dry_run_var.get()
+        use_bbon = self.bbon_mode_var.get()
+        require_confirm = self.confirm_dangerous_var.get()
         self._append_log(f"Running task: {task}")
-        self._append_log(f"Planning: task received (dry_run={dry_run})")
+        self._append_log(
+            "Planning: task received "
+            f"(dry_run={dry_run}, bbon_mode={use_bbon}, confirm_dangerous={require_confirm})"
+        )
 
         self.worker_thread = threading.Thread(
             target=self._run_task_in_background,
-            args=(task, dry_run),
+            args=(task, dry_run, use_bbon, require_confirm),
             daemon=True,
         )
         self.worker_thread.start()
 
-    def _run_task_in_background(self, task: str, dry_run: bool) -> None:
+    def _run_task_in_background(
+        self, task: str, dry_run: bool, use_bbon: bool, require_confirm: bool
+    ) -> None:
         try:
-            result = self.planner.run_task(task, dry_run=dry_run)
+            if use_bbon:
+                result = self.planner.run_task_with_candidates(
+                    task,
+                    dry_run=dry_run,
+                    require_dangerous_confirmation=require_confirm,
+                )
+            else:
+                result = self.planner.run_task(
+                    task,
+                    dry_run=dry_run,
+                    require_dangerous_confirmation=require_confirm,
+                )
             self.result_queue.put(("success", result))
         except Exception as exc:  # pylint: disable=broad-except
             self.result_queue.put(("error", f"Task failed with exception: {exc}"))

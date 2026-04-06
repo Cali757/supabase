@@ -343,6 +343,10 @@ class VyAgent:
             self.logger.exception("Open Interpreter execution failed: %s", exc)
             return f"Open Interpreter execution failed: {exc}"
 
+    def run_code_snippet(self, code: str, dry_run: bool = False) -> str:
+        """Agent S3 extras: native code-agent loop entrypoint."""
+        return self.run_code_safely(code=code, dry_run=dry_run)
+
     def safe_write_text_file(self, file_path: str, content: str, dry_run: bool = False) -> str:
         """Safely writes text files with backup + undo metadata."""
         target_path = Path(file_path)

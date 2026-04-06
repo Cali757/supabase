@@ -13,3 +13,5 @@ agent:
 
 ui:
   poll_interval_ms: 150
+  bbon_default: false
+  confirm_dangerous_default: true
