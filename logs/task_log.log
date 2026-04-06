@@ -1,0 +1,36 @@
+
+2026-04-06 13:26:15 | WARNING | vy_agent | PyAutoGUI is unavailable in this environment. Desktop mouse/keyboard actions will return a clear error until GUI dependencies are installed. Import error: NOTE: You must install tkinter on Linux to use MouseInfo. Run the following: sudo apt-get install python3-tk python3-dev
+2026-04-06 13:26:15 | INFO | vy_agent | Task started: open url: https://example.com
+2026-04-06 13:26:15 | INFO | vy_agent | Opening Chrome (Playwright Chromium) and navigating to https://example.com
+2026-04-06 13:26:16 | INFO | vy_agent | Navigation done. Title='Example Domain' URL='https://example.com/'
+2026-04-06 13:26:16 | INFO | vy_agent | Task completed successfully: Opened Chrome and navigated to https://example.com/ (title: Example Domain)
+2026-04-06 13:26:16 | INFO | vy_agent | Task started: run code: print(1+1)
+2026-04-06 13:26:16 | INFO | vy_agent | Requested optional run_code_safely.
+2026-04-06 13:26:16 | WARNING | vy_agent | Open Interpreter is not installed. Install it later with: pip install open-interpreter
+2026-04-06 13:26:16 | INFO | vy_agent | Task completed successfully: Open Interpreter is not installed. Install it later with: pip install open-interpreter
+2026-04-06 13:26:16 | INFO | vy_agent | Task started: type: hello from test
+2026-04-06 13:26:16 | INFO | vy_agent | PyAutoGUI typing text length=15
+2026-04-06 13:26:16 | ERROR | vy_agent | Task failed: PyAutoGUI is unavailable in this runtime. For Linux test environments, install GUI dependencies (for example: python3-tk and an active display). On your Windows target machine, install pyautogui in a normal desktop session.
+Traceback (most recent call last):
+  File "/workspace/src/agent/vy_agent.py", line 146, in run_task
+    result = self.type_text(task.split(":", 1)[1].strip())
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/src/agent/vy_agent.py", line 233, in type_text
+    pyautogui = self._require_pyautogui()
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/src/agent/vy_agent.py", line 322, in _require_pyautogui
+    raise RuntimeError(hint)
+RuntimeError: PyAutoGUI is unavailable in this runtime. For Linux test environments, install GUI dependencies (for example: python3-tk and an active display). On your Windows target machine, install pyautogui in a normal desktop session.
+2026-04-06 13:26:58 | WARNING | vy_agent | PyAutoGUI is unavailable in this environment. Desktop mouse/keyboard actions will return a clear error until GUI dependencies are installed. Import error: NOTE: You must install tkinter on Linux to use MouseInfo. Run the following: sudo apt-get install python3-tk python3-dev
+2026-04-06 13:26:58 | INFO | vy_agent | Task started: open url: https://example.com
+2026-04-06 13:26:58 | INFO | vy_agent | Opening Chrome (Playwright Chromium) and navigating to https://example.com
+2026-04-06 13:26:58 | INFO | vy_agent | Navigation done. Title='Example Domain' URL='https://example.com/'
+2026-04-06 13:26:58 | INFO | vy_agent | Task completed successfully: Opened Chrome and navigated to https://example.com/ (title: Example Domain)
+2026-04-06 13:26:58 | INFO | vy_agent | Task started: run code: print(2+2)
+2026-04-06 13:26:58 | INFO | vy_agent | Requested optional run_code_safely.
+2026-04-06 13:26:58 | WARNING | vy_agent | Open Interpreter is not installed. Install it later with: pip install open-interpreter
+2026-04-06 13:26:58 | INFO | vy_agent | Task completed successfully: Open Interpreter is not installed. Install it later with: pip install open-interpreter
+2026-04-06 13:26:58 | INFO | vy_agent | Task started: open chrome and navigate to https://example.com
+2026-04-06 13:26:58 | INFO | vy_agent | Opening Chrome (Playwright Chromium) and navigating to https://example.com
+2026-04-06 13:26:59 | INFO | vy_agent | Navigation done. Title='Example Domain' URL='https://example.com/'
+2026-04-06 13:26:59 | INFO | vy_agent | Task completed successfully: Opened Chrome and navigated to https://example.com/ (title: Example Domain)

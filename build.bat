@@ -1,0 +1,23 @@
+@echo off
+setlocal
+
+REM CORE Vy-agent (chosen stack).
+REM EXTRA options (UI-TARS-desktop, Langfuse, CrewAI, Mem0, etc.) can be added later.
+
+echo [1/3] Building VyAgent.exe with PyInstaller...
+pyinstaller --noconfirm --clean --onefile --windowed --name VyAgent --add-data "config;config" --add-data "logs;logs" run_vy.py
+if errorlevel 1 (
+  echo PyInstaller build failed.
+  exit /b 1
+)
+
+echo [2/3] Ensuring config/log folders in dist...
+if not exist dist\config mkdir dist\config
+if not exist dist\logs mkdir dist\logs
+
+echo [3/3] Copying runtime files...
+if exist config\config.yaml copy /Y config\config.yaml dist\config\config.yaml >nul
+if exist logs\task_log.log copy /Y logs\task_log.log dist\logs\task_log.log >nul
+
+echo Build complete: dist\VyAgent.exe
+endlocal

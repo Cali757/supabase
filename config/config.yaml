@@ -1,0 +1,13 @@
+# CORE Vy-agent (chosen stack).
+# EXTRA options (UI-TARS-desktop, Langfuse, CrewAI, Mem0, etc.) can be added later.
+
+agent:
+  task_timeout_seconds: 120
+  playwright:
+    headless: false
+  pyautogui:
+    pause_seconds: 0.05
+    fail_safe: true
+
+ui:
+  poll_interval_ms: 150

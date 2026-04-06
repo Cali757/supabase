@@ -1,0 +1,137 @@
+"""Tiny Tkinter panel for the CORE Vy-agent stack."""
+
+from __future__ import annotations
+
+import queue
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+from src.agent.vy_agent import VyAgent
+
+
+class VyAgentApp:
+    """Minimal Tkinter shell for running natural-language tasks."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title("VyAgent")
+        self.root.geometry("760x560")
+        self.base_dir = Path(__file__).resolve().parents[2]
+
+        self.agent = VyAgent()
+        self.result_queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self.worker_thread: threading.Thread | None = None
+        self.poll_interval_ms = int(self.agent.config.get("ui", {}).get("poll_interval_ms", 200))
+
+        self.status_var = tk.StringVar(value="Idle")
+        self._build_ui()
+        self._poll_result_queue()
+
+    def _build_ui(self) -> None:
+        container = ttk.Frame(self.root, padding=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        title = ttk.Label(container, text="Vy-style Agent (CORE stack)", font=("Segoe UI", 12, "bold"))
+        title.pack(anchor="w")
+
+        info = ttk.Label(
+            container,
+            text="Enter a natural-language task and click Run this task.",
+        )
+        info.pack(anchor="w", pady=(0, 8))
+
+        input_label = ttk.Label(container, text="Task input")
+        input_label.pack(anchor="w")
+
+        self.task_input = ScrolledText(container, height=5, wrap=tk.WORD)
+        self.task_input.pack(fill=tk.X, pady=(4, 8))
+        self.task_input.insert("1.0", "open url: https://example.com")
+
+        controls = ttk.Frame(container)
+        controls.pack(fill=tk.X, pady=(0, 8))
+
+        self.run_button = ttk.Button(controls, text="Run this task", command=self._on_run_click)
+        self.run_button.pack(side=tk.LEFT)
+
+        status_label = ttk.Label(controls, textvariable=self.status_var)
+        status_label.pack(side=tk.RIGHT)
+
+        output_label = ttk.Label(container, text="Run log")
+        output_label.pack(anchor="w")
+
+        self.log_output = ScrolledText(container, height=18, wrap=tk.WORD, state=tk.DISABLED)
+        self.log_output.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+
+    def _on_run_click(self) -> None:
+        task = self.task_input.get("1.0", tk.END).strip()
+        if not task:
+            messagebox.showwarning("VyAgent", "Please enter a task first.")
+            return
+
+        if self.worker_thread and self.worker_thread.is_alive():
+            messagebox.showinfo("VyAgent", "A task is already running.")
+            return
+
+        self.status_var.set("Running...")
+        self.run_button.state(["disabled"])
+        self._append_log(f"Running task: {task}")
+
+        self.worker_thread = threading.Thread(target=self._run_task_in_background, args=(task,), daemon=True)
+        self.worker_thread.start()
+
+    def _run_task_in_background(self, task: str) -> None:
+        try:
+            result = self.agent.run_task(task)
+            self.result_queue.put(("success", result))
+        except Exception as exc:  # pylint: disable=broad-except
+            self.result_queue.put(("error", f"Task failed with exception: {exc}"))
+
+    def _poll_result_queue(self) -> None:
+        try:
+            while True:
+                status, message = self.result_queue.get_nowait()
+                self._append_log(message)
+                self._append_recent_file_logs()
+                self.status_var.set("Idle")
+                self.run_button.state(["!disabled"])
+                if status == "error":
+                    messagebox.showerror("VyAgent", message)
+        except queue.Empty:
+            pass
+        finally:
+            self.root.after(self.poll_interval_ms, self._poll_result_queue)
+
+    def _append_recent_file_logs(self) -> None:
+        log_path = self.base_dir / "logs" / "task_log.log"
+        if not log_path.exists():
+            return
+        try:
+            lines = log_path.read_text(encoding="utf-8").splitlines()
+            recent_lines = lines[-20:] if len(lines) > 20 else lines
+            self._append_log("---- Recent file logs ----")
+            for line in recent_lines:
+                self._append_log(line)
+            self._append_log("---- End file logs ----")
+        except Exception as exc:  # pylint: disable=broad-except
+            self._append_log(f"Could not read task_log.log: {exc}")
+
+    def _append_log(self, message: str) -> None:
+        self.log_output.configure(state=tk.NORMAL)
+        self.log_output.insert(tk.END, f"{message}\n")
+        self.log_output.see(tk.END)
+        self.log_output.configure(state=tk.DISABLED)
+
+
+def start_app() -> None:
+    root = tk.Tk()
+    VyAgentApp(root)
+    root.mainloop()
+
+
+def run_app() -> None:
+    """Compatibility alias used by run_vy.py."""
+    start_app()
+
