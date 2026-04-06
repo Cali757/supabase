@@ -1,4 +1,6 @@
 .DS_Store
+__pycache__/
+*.pyc
 node_modules
 .next
 out
@@ -143,3 +145,13 @@ gcloud.json
 **/.sentryclirc
 
 keys.json
+
+# Vy agent Python build artifacts
+dist/
+build/
+*.spec
+logs/*.log
+logs/*.json
+!logs/*.template.log
+!logs/*.template.json
+!logs/.gitkeep

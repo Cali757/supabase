@@ -5,6 +5,32 @@
 
 # Supabase
 
+## VyAgent Desktop (Custom Add-on)
+
+### Quick Download
+
+Download the latest Windows executable from Releases:
+
+- https://github.com/Cali757/supabase/releases
+
+Look for the `VyAgent.exe` asset on the latest release.
+
+### Run from Source
+
+```bash
+git clone https://github.com/Cali757/supabase.git
+cd supabase
+python -m pip install -r requirements.txt
+python run_vy.py
+```
+
+### Build Yourself
+
+- Windows:
+  - Run `build.bat`
+- Linux / macOS:
+  - Run `chmod +x install.sh && ./install.sh`
+
 [Supabase](https://supabase.com) is the Postgres development platform. We're building the features of Firebase using enterprise-grade open source tools.
 
 - [x] Hosted Postgres Database. [Docs](https://supabase.com/docs/guides/database)

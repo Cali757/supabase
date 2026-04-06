@@ -1,0 +1,52 @@
+name: Build and Release VyAgent
+
+on:
+  push:
+    branches:
+      - cursor/vy-style-agent-stack-41de
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+          python -m playwright install chromium
+
+      - name: Build VyAgent.exe
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name VyAgent --add-data "config;config" --add-data "src;src" run_vy.py
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VyAgent-windows
+          path: dist/VyAgent.exe
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('snapshot-{0}', github.sha) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('VyAgent snapshot {0}', github.sha) }}
+          body: |
+            Automated VyAgent build for commit ${{ github.sha }}.
+            Download `VyAgent.exe` from this release assets list.
+          files: dist/VyAgent.exe
