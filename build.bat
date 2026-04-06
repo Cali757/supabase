@@ -18,6 +18,7 @@ if not exist dist\logs mkdir dist\logs
 echo [3/3] Copying runtime files...
 if exist config\config.yaml copy /Y config\config.yaml dist\config\config.yaml >nul
 if exist logs\task_log.log copy /Y logs\task_log.log dist\logs\task_log.log >nul
+if exist logs\undo_log.json copy /Y logs\undo_log.json dist\logs\undo_log.json >nul
 
 echo Build complete: dist\VyAgent.exe
 endlocal

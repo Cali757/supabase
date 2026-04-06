@@ -1,0 +1,64 @@
+[
+  {
+    "timestamp": "2026-04-06T13:55:32.299315+00:00",
+    "action": "open_chrome_and_navigate",
+    "dry_run": true,
+    "touched_paths": [],
+    "before_values": {},
+    "notes": "Would navigate to https://admin.shopify.com"
+  },
+  {
+    "timestamp": "2026-04-06T13:55:32.299535+00:00",
+    "action": "type_and_click",
+    "dry_run": true,
+    "touched_paths": [],
+    "before_values": {
+      "selector": "input[name='search']",
+      "button_selector": "button[type='submit']"
+    },
+    "notes": "Would type 'GTM-0123'"
+  },
+  {
+    "timestamp": "2026-04-06T13:55:32.300018+00:00",
+    "action": "type_and_click",
+    "dry_run": true,
+    "touched_paths": [],
+    "before_values": {
+      "selector": "#price-input",
+      "button_selector": "#save-btn"
+    },
+    "notes": "Would type '12.99'"
+  },
+  {
+    "timestamp": "2026-04-06T13:55:32.300558+00:00",
+    "action": "safe_write_text_file",
+    "dry_run": true,
+    "touched_paths": [
+      "/workspace/config/demo.txt"
+    ],
+    "before_values": {
+      "/workspace/config/demo.txt": null
+    },
+    "notes": "Write skipped by dry_run."
+  },
+  {
+    "timestamp": "2026-04-06T13:55:32.301000+00:00",
+    "action": "safe_write_text_file",
+    "dry_run": false,
+    "touched_paths": [
+      "/workspace/config/demo.txt"
+    ],
+    "before_values": {
+      "/workspace/config/demo.txt": null
+    },
+    "notes": "New file created."
+  },
+  {
+    "timestamp": "2026-04-06T13:55:32.301401+00:00",
+    "action": "open_chrome_and_navigate",
+    "dry_run": true,
+    "touched_paths": [],
+    "before_values": {},
+    "notes": "Would navigate to https://example.com"
+  }
+]

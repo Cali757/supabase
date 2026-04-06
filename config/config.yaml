@@ -8,6 +8,8 @@ agent:
   pyautogui:
     pause_seconds: 0.05
     fail_safe: true
+  safe_execution:
+    dry_run: false
 
 ui:
   poll_interval_ms: 150

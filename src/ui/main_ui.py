@@ -9,24 +9,27 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from src.agent.vy_agent import VyAgent
+from src.agent.s3_planner import S3Planner
 
 
 class VyAgentApp:
     """Minimal Tkinter shell for running natural-language tasks."""
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, planner: S3Planner) -> None:
         self.root = root
         self.root.title("VyAgent")
         self.root.geometry("760x560")
         self.base_dir = Path(__file__).resolve().parents[2]
 
-        self.agent = VyAgent()
+        self.planner = planner
         self.result_queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self.worker_thread: threading.Thread | None = None
-        self.poll_interval_ms = int(self.agent.config.get("ui", {}).get("poll_interval_ms", 200))
+        self.poll_interval_ms = int(
+            self.planner.vy_agent.config.get("ui", {}).get("poll_interval_ms", 200)
+        )
 
         self.status_var = tk.StringVar(value="Idle")
+        self.dry_run_var = tk.BooleanVar(value=False)
         self._build_ui()
         self._poll_result_queue()
 
@@ -56,6 +59,9 @@ class VyAgentApp:
         self.run_button = ttk.Button(controls, text="Run this task", command=self._on_run_click)
         self.run_button.pack(side=tk.LEFT)
 
+        dry_run_checkbox = ttk.Checkbutton(controls, text="Dry Run", variable=self.dry_run_var)
+        dry_run_checkbox.pack(side=tk.LEFT, padx=(12, 0))
+
         status_label = ttk.Label(controls, textvariable=self.status_var)
         status_label.pack(side=tk.RIGHT)
 
@@ -77,14 +83,20 @@ class VyAgentApp:
 
         self.status_var.set("Running...")
         self.run_button.state(["disabled"])
+        dry_run = self.dry_run_var.get()
         self._append_log(f"Running task: {task}")
+        self._append_log(f"Planning: task received (dry_run={dry_run})")
 
-        self.worker_thread = threading.Thread(target=self._run_task_in_background, args=(task,), daemon=True)
+        self.worker_thread = threading.Thread(
+            target=self._run_task_in_background,
+            args=(task, dry_run),
+            daemon=True,
+        )
         self.worker_thread.start()
 
-    def _run_task_in_background(self, task: str) -> None:
+    def _run_task_in_background(self, task: str, dry_run: bool) -> None:
         try:
-            result = self.agent.run_task(task)
+            result = self.planner.run_task(task, dry_run=dry_run)
             self.result_queue.put(("success", result))
         except Exception as exc:  # pylint: disable=broad-except
             self.result_queue.put(("error", f"Task failed with exception: {exc}"))
@@ -125,13 +137,13 @@ class VyAgentApp:
         self.log_output.configure(state=tk.DISABLED)
 
 
-def start_app() -> None:
+def start_app(planner: S3Planner) -> None:
     root = tk.Tk()
-    VyAgentApp(root)
+    VyAgentApp(root, planner=planner)
     root.mainloop()
 
 
-def run_app() -> None:
+def run_app(planner: S3Planner) -> None:
     """Compatibility alias used by run_vy.py."""
-    start_app()
+    start_app(planner)
 

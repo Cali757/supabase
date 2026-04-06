@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from src.agent.s3_planner import S3Planner
+from src.agent.vy_agent import VyAgent
 from src.ui.main_ui import start_app
 
 
@@ -37,7 +39,8 @@ def _setup_basic_logging() -> None:
 def main() -> None:
     _setup_basic_logging()
     _ = _load_global_config()
-    start_app()
+    planner = S3Planner(vy_agent=VyAgent())
+    start_app(planner=planner)
 
 
 if __name__ == "__main__":
