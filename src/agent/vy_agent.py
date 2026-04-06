@@ -5,6 +5,8 @@ Extra options (UI-TARS-desktop, Langfuse, CrewAI, etc.) can be added later.
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
 import re
@@ -30,6 +32,16 @@ except BaseException as pyautogui_import_error:  # pragma: no cover
     _PYAUTOGUI_IMPORT_ERROR = pyautogui_import_error
 else:
     _PYAUTOGUI_IMPORT_ERROR = None
+
+try:
+    from openai import OpenAI
+except Exception:  # pragma: no cover
+    OpenAI = None  # type: ignore[assignment]
+
+try:
+    import pytesseract as _pytesseract
+except Exception:  # pragma: no cover
+    _pytesseract = None
 
 
 class VyAgent:
@@ -57,12 +69,20 @@ class VyAgent:
         playwright_cfg = agent_cfg.get("playwright", {}) if isinstance(agent_cfg, dict) else {}
         pyautogui_cfg = agent_cfg.get("pyautogui", {}) if isinstance(agent_cfg, dict) else {}
         safety_cfg = agent_cfg.get("safe_execution", {}) if isinstance(agent_cfg, dict) else {}
+        vision_cfg = self.config.get("vision", {}) if isinstance(self.config, dict) else {}
 
         self.default_timeout_ms = int(playwright_cfg.get("timeout_ms", 15_000))
         self.default_headless = bool(playwright_cfg.get("headless", False))
         self.default_slow_mo = int(playwright_cfg.get("slow_mo_ms", 0))
         self.playwright_channel = playwright_cfg.get("channel")
         self.default_dry_run = bool(safety_cfg.get("dry_run", False))
+        self.vision_provider = str(vision_cfg.get("vision_provider", "openai")).strip().lower()
+        self.vision_openai_api_key = str(vision_cfg.get("openai_api_key", "")).strip()
+        self.vision_model = str(vision_cfg.get("vision_model", "gpt-4o")).strip() or "gpt-4o"
+        self.screenshot_interval_sec = float(vision_cfg.get("screenshot_interval_sec", 2))
+        self.vision_not_configured_message = (
+            "Vision not configured — add your OpenAI API key to config/config.yaml"
+        )
 
         self.pyautogui = _pyautogui
         if self.pyautogui:
@@ -156,21 +176,31 @@ class VyAgent:
             click_match = re.match(r"^click\s*:\s*(.+)$", task, flags=re.IGNORECASE)
             scroll_match = re.match(r"^scroll\s*:\s*(.+)$", task, flags=re.IGNORECASE)
             run_shell_match = re.match(r"^run\s+shell\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            find_screen_match = re.match(r"^find\s+on\s+screen\s*:\s*(.+)$", task, flags=re.IGNORECASE)
+            click_on_match = re.match(r"^click\s+on\s*:\s*(.+)$", task, flags=re.IGNORECASE)
 
-            if (
-                lowered == "open notepad"
-                or "open new notepad" in lowered
-                or "open notepad on computer" in lowered
-            ):
+            if open_app_match:
+                app_name = open_app_match.group(1).strip()
+                result = self.open_app(app_name, dry_run=effective_dry_run)
+            elif lowered.startswith("open") and "notepad" in lowered:
                 result = self.open_notepad(dry_run=effective_dry_run)
             elif open_url_match:
                 url = open_url_match.group(1).strip()
                 result = self.open_chrome_and_navigate(url, dry_run=effective_dry_run)
-            elif open_app_match:
-                app_name = open_app_match.group(1).strip()
-                result = self.open_app(app_name, dry_run=effective_dry_run)
             elif lowered == "screenshot":
                 result = self.take_screenshot(dry_run=effective_dry_run)
+            elif lowered in {"look at screen", "what do you see", "describe screen", "screen see"}:
+                result = self.describe_screen(dry_run=effective_dry_run)
+            elif lowered == "read screen text":
+                result = self.read_screen_text(dry_run=effective_dry_run)
+            elif find_screen_match:
+                result = self.find_on_screen(
+                    find_screen_match.group(1).strip(), dry_run=effective_dry_run
+                )
+            elif click_on_match:
+                result = self.click_on_screen(
+                    click_on_match.group(1).strip(), dry_run=effective_dry_run
+                )
             elif "open chrome" in lowered and "navigate" in lowered:
                 url = self._extract_url(task)
                 if not url:
@@ -217,6 +247,10 @@ class VyAgent:
                     "'open url: https://example.com', "
                     "'open app: calc.exe', "
                     "'screenshot', "
+                    "'look at screen' / 'describe screen' / 'what do you see' / 'screen see', "
+                    "'find on screen: close button', "
+                    "'click on: close button', "
+                    "'read screen text', "
                     "'type: hello', "
                     "'mouse move: 300,500', "
                     "'press key: enter', "
@@ -292,8 +326,7 @@ class VyAgent:
 
     def take_screenshot(self, dry_run: bool = False) -> str:
         """Captures a screenshot into logs/."""
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        screenshot_path = self.base_dir / "logs" / f"screenshot_{ts}.png"
+        screenshot_path = self._new_screenshot_path()
         self.logger.info("Taking screenshot path=%s dry_run=%s", screenshot_path, dry_run)
         if dry_run:
             self._record_undo_entry(
@@ -308,6 +341,67 @@ class VyAgent:
         screenshot = pyautogui.screenshot()
         screenshot.save(str(screenshot_path))
         return f"Saved screenshot: {screenshot_path}"
+
+    def capture_screen_image(self):
+        """Captures a screenshot and returns a PIL image object."""
+        pyautogui = self._require_pyautogui()
+        return pyautogui.screenshot()
+
+    def describe_screen(self, dry_run: bool = False) -> str:
+        if dry_run:
+            return "[dry-run] Would capture the screen and ask vision model for a description."
+        vision_error = self._vision_not_configured_message()
+        if vision_error:
+            return vision_error
+        image_path = self._capture_screen_to_file(prefix="vision_describe")
+        prompt = (
+            "Describe exactly what is visible on this computer screenshot. "
+            "Mention app windows, controls, and notable UI state in concise bullet points."
+        )
+        return self._vision_completion(prompt=prompt, image_path=image_path)
+
+    def find_on_screen(self, description: str, dry_run: bool = False) -> str:
+        if dry_run:
+            return f"[dry-run] Would find on screen: {description}"
+        vision_error = self._vision_not_configured_message()
+        if vision_error:
+            return vision_error
+        coords = self._find_on_screen_coords(description)
+        return f"Found '{description}' at coordinates ({coords[0]}, {coords[1]})."
+
+    def click_on_screen(self, description: str, dry_run: bool = False) -> str:
+        if dry_run:
+            return f"[dry-run] Would find and click on: {description}"
+        vision_error = self._vision_not_configured_message()
+        if vision_error:
+            return vision_error
+        x, y = self._find_on_screen_coords(description)
+        click_result = self.click(x=x, y=y, dry_run=False)
+        return f"Found '{description}' at ({x}, {y}). {click_result}"
+
+    def read_screen_text(self, dry_run: bool = False) -> str:
+        if dry_run:
+            return "[dry-run] Would capture the screen and extract text."
+        vision_error = self._vision_not_configured_message()
+        if vision_error and _pytesseract is None:
+            return vision_error
+        image_path = self._capture_screen_to_file(prefix="vision_text")
+
+        # Prefer local OCR if available, then fall back to vision model.
+        if _pytesseract is not None:
+            try:
+                image = self.capture_screen_image()
+                extracted = _pytesseract.image_to_string(image).strip()
+                if extracted:
+                    return f"Screen text (OCR):\n{extracted[:8000]}"
+            except Exception as exc:  # pragma: no cover
+                self.logger.warning("pytesseract OCR failed, falling back to vision API: %s", exc)
+
+        prompt = (
+            "Extract all visible text from this screenshot exactly as it appears. "
+            "Preserve line breaks where possible."
+        )
+        return self._vision_completion(prompt=prompt, image_path=image_path)
 
     def type_and_click(
         self,
@@ -603,6 +697,103 @@ class VyAgent:
         if not isinstance(target, str) or not isinstance(content, str):
             raise ValueError("write file payload must include string 'path' and 'content'.")
         return self.safe_write_text_file(target, content, dry_run=dry_run)
+
+    def _find_on_screen_coords(self, description: str) -> tuple[int, int]:
+        vision_error = self._vision_not_configured_message()
+        if vision_error:
+            raise RuntimeError(vision_error)
+        image_path = self._capture_screen_to_file(prefix="vision_find")
+        prompt = (
+            "Find the screen coordinates of this UI element description: "
+            f"'{description}'.\n"
+            "Return STRICT JSON only in this format: "
+            '{"x": 123, "y": 456, "confidence": 0.0, "reason": "short text"}'
+        )
+        response_text = self._vision_completion(prompt=prompt, image_path=image_path)
+        parsed = self._extract_json_object(response_text)
+        if "x" not in parsed or "y" not in parsed:
+            raise ValueError(
+                f"Vision model did not return coordinates for '{description}'. Raw: {response_text}"
+            )
+        return int(parsed["x"]), int(parsed["y"])
+
+    def _capture_screen_to_file(self, prefix: str) -> Path:
+        image = self.capture_screen_image()
+        path = self._new_screenshot_path(prefix=prefix)
+        image.save(str(path))
+        return path
+
+    def _new_screenshot_path(self, prefix: str = "screenshot") -> Path:
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        return self.base_dir / "logs" / f"{prefix}_{ts}.png"
+
+    def _vision_completion(self, prompt: str, image_path: Path) -> str:
+        if self.vision_provider == "openai":
+            if not self.vision_openai_api_key:
+                return self.vision_not_configured_message
+            if OpenAI is None:
+                return "Vision provider unavailable — install openai package to use OpenAI vision."
+
+            try:
+                client = OpenAI(api_key=self.vision_openai_api_key)
+                data_url = self._image_path_to_data_url(image_path)
+                response = client.chat.completions.create(
+                    model=self.vision_model,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": data_url}},
+                            ],
+                        }
+                    ],
+                    max_tokens=700,
+                )
+                content = response.choices[0].message.content
+                if isinstance(content, str):
+                    return content.strip()
+                if isinstance(content, list):
+                    text_chunks: list[str] = []
+                    for item in content:
+                        if isinstance(item, dict) and item.get("type") == "text":
+                            text_chunks.append(str(item.get("text", "")))
+                    return "\n".join(part for part in text_chunks if part).strip()
+                return str(content)
+            except Exception as exc:  # pragma: no cover
+                self.logger.exception("Vision API request failed: %s", exc)
+                return f"Vision analysis failed: {exc}"
+
+        return "Vision not configured for provider. Set vision_provider to 'openai'."
+
+    def _vision_not_configured_message(self) -> str | None:
+        if self.vision_provider == "openai" and not self.vision_openai_api_key:
+            return self.vision_not_configured_message
+        return None
+
+    @staticmethod
+    def _image_path_to_data_url(image_path: Path) -> str:
+        data = image_path.read_bytes()
+        encoded = base64.b64encode(data).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+
+    @staticmethod
+    def _extract_json_object(text: str) -> dict[str, Any]:
+        text = text.strip()
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+        match = re.search(r"\{[\s\S]*\}", text)
+        if not match:
+            raise ValueError("No JSON object found in vision response.")
+        parsed = json.loads(match.group(0))
+        if not isinstance(parsed, dict):
+            raise ValueError("Vision JSON response is not an object.")
+        return parsed
 
     def _backup_file(self, path: Path) -> Path:
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")

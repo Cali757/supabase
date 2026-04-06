@@ -23,6 +23,11 @@ agent:
       - example.com
       - localhost
       - 127.0.0.1
+  vision:
+    vision_provider: "openai"
+    openai_api_key: ""
+    vision_model: "gpt-4o"
+    screenshot_interval_sec: 2
 
 ui:
   poll_interval_ms: 150

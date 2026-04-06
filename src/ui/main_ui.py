@@ -107,19 +107,6 @@ class VyAgentApp:
         self.plan_preview = ScrolledText(container, height=10, wrap=tk.WORD, state=tk.DISABLED)
         self.plan_preview.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
 
-        preview_controls = ttk.Frame(container)
-        preview_controls.pack(fill=tk.X, pady=(8, 4))
-        preview_button = ttk.Button(
-            preview_controls, text="Preview selected plan", command=self._on_preview_plan
-        )
-        preview_button.pack(side=tk.LEFT)
-
-        preview_label = ttk.Label(container, text="Plan preview")
-        preview_label.pack(anchor="w")
-
-        self.plan_preview = ScrolledText(container, height=8, wrap=tk.WORD, state=tk.DISABLED)
-        self.plan_preview.pack(fill=tk.BOTH, expand=False, pady=(4, 0))
-
     def _on_run_click(self) -> None:
         task = self.task_input.get("1.0", tk.END).strip()
         if not task:
@@ -179,24 +166,6 @@ class VyAgentApp:
         lines.append(selected_plan_text)
         self._set_plan_preview("\n".join(lines))
         self._append_log("Plan preview generated.")
-
-    def _on_preview_plan(self) -> None:
-        task = self.task_input.get("1.0", tk.END).strip()
-        if not task:
-            messagebox.showwarning("VyAgent", "Please enter a task first.")
-            return
-
-        use_bbon = self.bbon_mode_var.get()
-        if use_bbon:
-            plans = self.planner.plan_many(task, num_candidates=self.planner.default_num_candidates)
-            selected = self.planner.select_best_plan(plans, task)
-            lines = [f"bBoN candidates: {len(plans)}", "Selected plan:"]
-            lines.extend(self._format_plan(selected))
-        else:
-            plan = self.planner.plan(task)
-            lines = ["Single-plan mode:", *self._format_plan(plan)]
-        self._set_plan_preview("\n".join(lines))
-        self._append_log("Planning preview generated.")
 
     def _run_task_in_background(
         self, task: str, dry_run: bool, use_bbon: bool, require_confirm: bool
@@ -259,26 +228,6 @@ class VyAgentApp:
         self.plan_preview.insert(tk.END, f"{text}\n")
         self.plan_preview.see(tk.END)
         self.plan_preview.configure(state=tk.DISABLED)
-
-    def _set_plan_preview(self, text: str) -> None:
-        self.plan_preview.configure(state=tk.NORMAL)
-        self.plan_preview.delete("1.0", tk.END)
-        self.plan_preview.insert(tk.END, text)
-        self.plan_preview.see(tk.END)
-        self.plan_preview.configure(state=tk.DISABLED)
-
-    def _format_plan(self, plan: list[dict]) -> list[str]:
-        formatted: list[str] = []
-        for index, step in enumerate(plan, start=1):
-            tool = step.get("tool", "unknown")
-            action = step.get("action", "unknown")
-            args = step.get("args", {})
-            risk = self.planner.get_action_risk_level(step)
-            safe = self.planner.is_safe_action(step)
-            formatted.append(
-                f"{index}. {tool}/{action} risk={risk} safe={safe} args={args}"
-            )
-        return formatted
 
 
 def start_app(planner: S3Planner) -> None:
